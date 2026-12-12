@@ -57,6 +57,10 @@ _MAPPED_CHANNEL_KEYS = frozenset(
 # A DOCSIS 3.1 frequency entry describes a band with start and end.
 _RANGE_TOKENS = 2
 
+# An HTTP redirect, answered for an expired session id.
+_HTTP_REDIRECT_MIN = 300
+_HTTP_REDIRECT_MAX = 400
+
 
 @dataclass(frozen=True)
 class DocsisChannel:
@@ -456,9 +460,16 @@ class FritzBoxMonitorClient:
         try:
             return cast(dict[str, Any], json.loads(text))
         except ValueError as err:
-            raise FritzBoxMonitorSessionExpiredError(
+            # An empty body is the signature of an expired session id:
+            # the box answers the stale request with a redirect whose
+            # target yields no content. Any other non-JSON payload is an
+            # unexpected response, not a session problem.
+            if not text.strip():
+                raise FritzBoxMonitorSessionExpiredError(
+                    f"Empty response for page {page} (session expired?)"
+                ) from err
+            raise FritzBoxMonitorError(
                 f"Unexpected non-JSON response for page {page}"
-                " (session expired?)"
             ) from err
 
     async def _async_request(
@@ -473,7 +484,9 @@ class FritzBoxMonitorClient:
             async with self.session.request(
                 method, url, ssl=False, **kwargs
             ) as resp:
-                if 300 <= resp.status < 400:
+                if (
+                    _HTTP_REDIRECT_MIN <= resp.status < _HTTP_REDIRECT_MAX
+                ):
                     raise FritzBoxMonitorSessionExpiredError(
                         f"FRITZ!Box redirected {url} (HTTP {resp.status});"
                         " session expired"

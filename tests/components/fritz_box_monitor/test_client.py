@@ -638,3 +638,28 @@ async def test_redirected_or_empty_data_page_triggers_relogin(
 
     assert len(_calls_to(aioclient_mock, "login_sid.lua", "POST")) == 2
     assert len(_calls_to(aioclient_mock, "data.lua")) == 2
+
+
+async def test_non_json_data_page_is_not_a_session_error(
+    hass: HomeAssistant,
+    aioclient_mock: Any,
+    load_fritz_fixture: Callable[[str], str],
+) -> None:
+    """A non-empty non-JSON body is unexpected, not session expired."""
+    aioclient_mock.get(
+        f"{FAKE_BASE_URL}/login_sid.lua?version=2",
+        text=load_fritz_fixture("login_challenge.xml"),
+    )
+    aioclient_mock.post(
+        f"{FAKE_BASE_URL}/login_sid.lua?version=2",
+        text=load_fritz_fixture("login_success.xml"),
+    )
+    aioclient_mock.post(f"{FAKE_BASE_URL}/data.lua", text="<not json>")
+
+    # Outside the connection error family: no re-login, no retry.
+    with pytest.raises(FritzBoxMonitorError) as exc_info:
+        await _client(hass).get_status()
+    assert not isinstance(exc_info.value, FritzBoxMonitorConnectionError)
+
+    assert len(_calls_to(aioclient_mock, "login_sid.lua", "POST")) == 1
+    assert len(_calls_to(aioclient_mock, "data.lua")) == 1
